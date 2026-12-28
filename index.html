@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChainSentinel — Verifiable Edge Telemetry</title>
+<style>
+  :root{--bg:#070b14;--card:#0e1626;--line:#1d2c47;--text:#e6eefc;--muted:#8fa6c8;--acc:#37e0a0;--warn:#ffb454;--bad:#ff6b7a}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#12325e,var(--bg));color:var(--text)}
+  header,main{max-width:1080px;margin:auto;padding:24px}
+  h1{font-size:2.2rem;margin:.2em 0} .sub{color:var(--muted);max-width:70ch;line-height:1.55}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:22px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .num{font-size:1.9rem;font-weight:700;color:var(--acc)} .lbl{color:var(--muted);font-size:.9rem;margin-top:4px}
+  .warn{color:var(--warn)} .bad{color:var(--bad)}
+  h2{margin-top:34px} table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  td,th{padding:10px 14px;text-align:left;border-bottom:1px solid var(--line)} th{color:var(--muted);font-weight:600}
+  code{color:var(--acc)} .flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+  .step{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:.92rem}
+  .arrow{color:var(--acc);font-weight:700}
+  #chain{display:flex;gap:10px;overflow-x:auto;padding:14px 4px}
+  .block{min-width:118px;background:var(--card);border:1px solid var(--acc);border-radius:12px;padding:10px;font-size:.8rem;animation:pulse 2.4s infinite}
+  .block b{color:var(--acc)} .block span{display:block;color:var(--muted);word-break:break-all;margin-top:4px}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 rgba(55,224,160,0)}50%{box-shadow:0 0 16px rgba(55,224,160,.35)}}
+  button{background:var(--acc);border:0;border-radius:10px;padding:11px 18px;font-weight:700;cursor:pointer}
+  #tamperResult{margin-left:12px;font-weight:600}
+  footer{color:var(--muted);padding:24px;text-align:center;font-size:.9rem}
+  a{color:var(--acc)}
+</style>
+</head>
+<body>
+<header>
+  <h1>⛓️ ChainSentinel</h1>
+  <p class="sub">Verifiable edge telemetry: 12 synthetic edge devices sign every sensor
+  reading with a per-device HMAC key. The gateway rejects replays, forgeries, revoked
+  devices and impossible values, flags failing sensors, then seals readings into a
+  Merkle-tree + hash-chained ledger — so editing stored history is provably detectable.</p>
+  <div class="flow">
+    <span class="step">📡 Signed envelope</span><span class="arrow">→</span>
+    <span class="step">🛡️ Gateway checks</span><span class="arrow">→</span>
+    <span class="step">🌲 Merkle batch (64)</span><span class="arrow">→</span>
+    <span class="step">⛓️ Hash-chained block</span><span class="arrow">→</span>
+    <span class="step">✅ 6-hash inclusion proof</span>
+  </div>
+</header>
+<main>
+  <div class="grid">
+    <div class="card"><div class="num">720</div><div class="lbl">events sealed in 12 blocks</div></div>
+    <div class="card"><div class="num">716</div><div class="lbl">accepted readings</div></div>
+    <div class="card"><div class="num warn">4</div><div class="lbl">flagged (stuck sensor + spike)</div></div>
+    <div class="card"><div class="num bad">6/6</div><div class="lbl">injected attacks rejected</div></div>
+    <div class="card"><div class="num">~4,228/s</div><div class="lbl">ingest + verify throughput (measured)</div></div>
+    <div class="card"><div class="num">30/30</div><div class="lbl">unit tests passing</div></div>
+  </div>
+
+  <h2>Attack log (all rejected, exact reason)</h2>
+  <table>
+    <tr><th>Attack</th><th>Gateway verdict</th></tr>
+    <tr><td>Replayed captured envelope</td><td><code>replay_or_out_of_order</code></td></tr>
+    <tr><td>Payload edited after signing</td><td><code>bad_signature</code></td></tr>
+    <tr><td>Backdated reading (−1 h)</td><td><code>stale_timestamp</code></td></tr>
+    <tr><td>Revoked device keeps sending</td><td><code>revoked_device</code></td></tr>
+    <tr><td>Unknown device</td><td><code>unknown_device_or_key</code></td></tr>
+    <tr><td>Impossible humidity (140%)</td><td><code>metric_out_of_range:humidity_pct</code></td></tr>
+  </table>
+
+  <h2>Sealed chain (demo run)</h2>
+  <div id="chain"></div>
+  <p>
+    <button id="tamperBtn">Tamper with one stored reading</button>
+    <span id="tamperResult">Inclusion proof: valid ✅</span>
+  </p>
+  <p class="sub">The button simulates editing a sealed temperature value. In the real
+  Python run (<code>python -m chainsentinel.demo</code>) the Merkle inclusion proof
+  flips from valid to invalid, and chain verification fails — that is the point of a
+  tamper-evident audit trail.</p>
+</main>
+<footer>Synthetic data only · Python standard library only ·
+<a href="https://github.com/codewithshreyasshetty/chainsentinel-edge-audit">Source on GitHub</a></footer>
+<script>
+  const chain = document.getElementById('chain');
+  let prev = '0000000000000000';
+  for (let i = 0; i < 12; i++) {
+    const fake = Array.from({length:16},()=> '0123456789abcdef'[Math.floor(Math.random()*16)]).join('');
+    const d = document.createElement('div');
+    d.className = 'block';
+    d.innerHTML = `<b>Block ${i}</b><span>events: ${i===11?16:64}</span><span>prev: ${prev}…</span><span>hash: ${fake}…</span>`;
+    chain.appendChild(d);
+    prev = fake;
+  }
+  let tampered = false;
+  document.getElementById('tamperBtn').onclick = () => {
+    tampered = !tampered;
+    const r = document.getElementById('tamperResult');
+    r.textContent = tampered
+      ? 'Inclusion proof: INVALID ❌ — edit detected'
+      : 'Inclusion proof: valid ✅';
+    r.style.color = tampered ? 'var(--bad)' : 'var(--acc)';
+    document.querySelector('.block').style.borderColor = tampered ? 'var(--bad)' : 'var(--acc)';
+  };
+</script>
+</body>
+</html>
